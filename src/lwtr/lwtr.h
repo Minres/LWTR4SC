@@ -1,3 +1,4 @@
+// NOLINTBEGIN(readability-identifier-naming,modernize-*,performance-*,cppcoreguidelines-explicit-virtual-functions,bugprone-reserved-identifier) -- Preserve upstream/generated API and style.
 /*******************************************************************************
  * Copyright 2023 MINRES Technologies GmbH
  *
@@ -22,6 +23,7 @@
 #include <string>
 #include <systemc>
 #include <type_traits>
+#include <utility>
 #include <vector>
 // clang-format off
 #include <nonstd/string_view.hpp>
@@ -37,9 +39,9 @@ using value_base = nonstd::variant<no_data, std::string, char const*, double, bo
 struct value : public value_base {
     inline value() noexcept
     : value_base() {}
-    template <typename Arg>
+    template <typename Arg, typename = std::enable_if_t<!std::is_base_of<value, std::decay_t<Arg>>::value>>
     inline value(Arg&& arg) noexcept
-    : value_base(arg) {}
+    : value_base(std::forward<Arg>(arg)) {}
 };
 
 /// http://en.wikibooks.org/wiki/More_C%2B%2B_Idioms/Member_Detector
@@ -507,3 +509,5 @@ void tx_text_lz4_init();
 
 void tx_ftr_init(bool compressed);
 } // namespace lwtr
+
+// NOLINTEND(readability-identifier-naming,modernize-*,performance-*,cppcoreguidelines-explicit-virtual-functions,bugprone-reserved-identifier)

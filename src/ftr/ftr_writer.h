@@ -1,3 +1,4 @@
+// NOLINTBEGIN(readability-identifier-naming,modernize-*,performance-*,cppcoreguidelines-explicit-virtual-functions,bugprone-reserved-identifier) -- Preserve upstream/generated API and style.
 /*******************************************************************************
  * Copyright 2023 MINRES Technologies GmbH
  *
@@ -18,6 +19,7 @@
 #define FTR_FTR_WRITER_H
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -25,6 +27,7 @@
 #include <limits>
 #include <lz4.h>
 #include <memory>
+#include <stdexcept>
 #include <nonstd/string_view.hpp>
 #include <unordered_map>
 #include <vector>
@@ -57,7 +60,11 @@ struct file_writer {
     void push(uint8_t value) { push(static_cast<char>(value)); }
     void push(char value) { ofs.write(&value, 1); }
     void push(uint8_t const* values, size_t size) { push(reinterpret_cast<char const*>(values), size); }
-    void push(char const* values, size_t size) { ofs.write(values, size); }
+    void push(char const* values, size_t size) {
+        if(size > static_cast<size_t>(std::numeric_limits<std::streamsize>::max()))
+            throw std::length_error("FTR output exceeds streamsize range");
+        ofs.write(values, static_cast<std::streamsize>(size));
+    }
     bool is_empty() { return false; }
     void clear() {}
 };
@@ -179,12 +186,16 @@ template <bool COMPRESSED = false> struct chunk_writer {
         }
         if(COMPRESSED && type > INFO_CHUNK_ID) {
             enc.write(data.size());
-            const int max_dst_size = LZ4_compressBound(data.size());
-            uint8_t* compressed_data = (uint8_t*)malloc(max_dst_size);
+            if(data.size() > static_cast<size_t>(LZ4_MAX_INPUT_SIZE))
+                throw std::length_error("FTR chunk exceeds LZ4 input range");
+            const int source_size = static_cast<int>(data.size());
+            const int max_dst_size = LZ4_compressBound(source_size);
+            std::vector<uint8_t> compressed_data(static_cast<size_t>(max_dst_size));
             const int compressed_data_size = LZ4_compress_default(reinterpret_cast<char const*>(data.data()),
-                                                                  reinterpret_cast<char*>(compressed_data), data.size(), max_dst_size);
-            enc.write(compressed_data, compressed_data_size);
-            free(compressed_data);
+                                                                  reinterpret_cast<char*>(compressed_data.data()), source_size, max_dst_size);
+            if(compressed_data_size <= 0)
+                throw std::runtime_error("Failed to compress FTR chunk");
+            enc.write(compressed_data.data(), static_cast<size_t>(compressed_data_size));
         } else {
             enc.write(data.data(), data.size());
         }
@@ -541,7 +552,11 @@ template <bool COMPRESSED = false> struct ftr_writer {
     ftr_writer(const std::string& name)
     : cw(name) {}
 
-    ~ftr_writer() {
+    bool finalized = false;
+
+    void finalize() {
+        if(finalized)
+            return;
         dict.flush(cw);
         dir.flush(cw);
         for(auto& t : txs) {
@@ -554,6 +569,15 @@ template <bool COMPRESSED = false> struct ftr_writer {
             if(block)
                 block->flush(cw);
         rel.flush(cw);
+        finalized = true;
+    }
+
+    ~ftr_writer() {
+        try {
+            finalize();
+        } catch(...) {
+            std::fputs("FTR finalization failed during destruction\n", stderr);
+        }
     }
 
     inline void writeInfo(int8_t timescale) {
@@ -623,3 +647,5 @@ template <bool COMPRESSED = false> struct ftr_writer {
 };
 } // namespace ftr
 #endif /* FTR_FTR_WRITER_H */
+
+// NOLINTEND(readability-identifier-naming,modernize-*,performance-*,cppcoreguidelines-explicit-virtual-functions,bugprone-reserved-identifier)
